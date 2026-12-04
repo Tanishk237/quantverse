@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-xT6/PXsCjHEcGJGLy1IBzJSBsAp0Iywv/ftxtNHF5ao=' 'wasm-unsafe-eval' blob:; worker-src blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>Quantverse Python runner</title><script>'use strict';
+
+window.addEventListener('message', function connect(event) {
+  if (window.parent === window || event.source !== window.parent || event.data?.type !== 'quantverse:run' || event.ports.length !== 1) return;
+  window.removeEventListener('message', connect);
+  const [port] = event.ports;
+  let worker;
+  let url;
+  function close() {
+    worker?.terminate();
+    if (url) URL.revokeObjectURL(url);
+    port.close();
+  }
+  function fail(detail='') {
+    port.postMessage({type:'error',message:'The isolated Python worker could not start.'+(detail?' '+detail:'')});
+    close();
+  }
+  try {
+    url = URL.createObjectURL(new Blob([event.data.worker], {type:'text/javascript'}));
+    worker = new Worker(url,{name:'quantverse-python'});
+    port.onmessage = message => {
+      if (message.data?.type === 'stop') close();
+    };
+    worker.onmessage = message => {
+      const {type} = message.data ?? {};
+      if (['running','result','error'].includes(type)) port.postMessage(message.data);
+      if (type==='result'||type==='error') close();
+    };
+    worker.onerror = error => {error.preventDefault();fail(error.message);};
+    worker.onmessageerror = () => fail();
+    worker.postMessage(event.data.input,Object.values(event.data.input.assets));
+  } catch (error) {
+    fail(error.message);
+  }
+});
+</script></html>
